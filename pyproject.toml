@@ -25,7 +25,6 @@ Homepage = "https://github.com/figorr/solarmoonpy"
 Repository = "https://github.com/figorr/solarmoonpy.git"
 "Issues" = "https://github.com/figorr/solarmoonpy/issues"
 
-[tool.setuptools.packages.find]
-where = ["."]
-include = ["solarmoonpy"]
-exclude = ["tests", "tests.*"]
+[tool.setuptools]
+packages = ["solarmoonpy"]
+exclude-package-data = ["tests", "tests.*"]
