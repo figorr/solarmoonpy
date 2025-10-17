@@ -10,6 +10,10 @@
 # Archivos de configuración de Git
 .git/
 
+# Archivos dist/
+dist/
+solarmoonpy.egg-info/
+
 # __pycache__ y archivos .pyc
 *.pyc
 __pycache__/
