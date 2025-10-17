@@ -27,4 +27,3 @@ Repository = "https://github.com/figorr/solarmoonpy.git"
 
 [tool.setuptools]
 packages = ["solarmoonpy"]
-metadata-version = "2.1"
