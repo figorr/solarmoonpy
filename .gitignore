@@ -1,0 +1,15 @@
+# Entorno virtual
+.venv/
+
+# Variables de entorno
+.env
+
+# Archivos de configuración de Visual Studio Code
+.vscode/
+
+# Archivos de configuración de Git
+.git/
+
+# TESTS
+tests/moon_test.py
+tests/sun_test.py
