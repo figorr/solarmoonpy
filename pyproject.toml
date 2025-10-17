@@ -20,10 +20,6 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Astronomy"
 ]
 
-dependencies = [
-    "tzdata; platform_system == 'Windows'",
-]
-
 [project.urls]
 Homepage = "https://github.com/figorr/solarmoonpy"
 Repository = "https://github.com/figorr/solarmoonpy.git"
