@@ -10,6 +10,11 @@
 # Archivos de configuración de Git
 .git/
 
+# __pycache__ y archivos .pyc
+*.pyc
+__pycache__/
+solarmoonpy/__pycache__/
+
 # TESTS
 tests/moon_test.py
 tests/sun_test.py
