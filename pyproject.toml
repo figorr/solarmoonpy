@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "solarmoonpy"
-dynamic = ["version"]
+version = "0.1.0"
 description = "Precise solar and lunar calculations for astronomical applications"
 readme = "README.md"
 authors = [{ name = "figorr", email = "jdcuartero@yahoo.es" }]
@@ -29,6 +29,3 @@ Repository = "https://github.com/figorr/solarmoonpy.git"
 where = ["."]
 include = ["solarmoonpy"]
 exclude = ["tests", "tests.*"]
-
-[tool.setuptools.dynamic]
-version = { attr = "solarmoonpy.version.__version__" }
