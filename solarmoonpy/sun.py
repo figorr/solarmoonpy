@@ -1,11 +1,23 @@
 import datetime
 from math import acos, asin, atan2, cos, degrees, radians, sin, tan, sqrt
 
-def julianday(date: datetime.date) -> float:
-    """Calculate the Julian Day number for the specified date."""
-    year = date.year
-    month = date.month
-    day = date.day
+def julianday(date_or_dt: datetime.date | datetime.datetime) -> float:
+    """
+    Calculate the Julian Day number for a date or datetime (UTC).
+    Handles both date (midnight UTC) and datetime (exact time).
+    """
+    if isinstance(date_or_dt, datetime.datetime):
+        year = date_or_dt.year
+        month = date_or_dt.month
+        day = date_or_dt.day
+        hour = date_or_dt.hour
+        minute = date_or_dt.minute
+        second = date_or_dt.second
+    else:
+        year = date_or_dt.year
+        month = date_or_dt.month
+        day = date_or_dt.day
+        hour = minute = second = 0
 
     if month <= 2:
         year -= 1
@@ -14,7 +26,7 @@ def julianday(date: datetime.date) -> float:
     a = year // 100
     b = 2 - a + (a // 4)
     jd = int(365.25 * (year + 4716)) + int(30.6001 * (month + 1)) + day + b - 1524.5
-    return jd
+    return jd + (hour + minute/60 + second/3600) / 24.0
 
 def julianday_to_juliancentury(jd: float) -> float:
     """Convert a Julian Day number to a Julian Century."""
@@ -52,10 +64,14 @@ def sun_true_long(jc: float) -> float:
     return l0 + c
 
 def sun_apparent_long(jc: float) -> float:
-    """Calculate the sun's apparent longitude."""
-    true_long = sun_true_long(jc)
+    """Calculate the sun's apparent longitude with nutation correction (Meeus Ch. 25)."""
+    l0 = geom_mean_long_sun(jc)
+    m = geom_mean_anomaly_sun(jc)
+    c = sun_eq_of_center(jc)
+    lambda_geo = l0 + c
     omega = 125.04 - 1934.136 * jc
-    return true_long - 0.00569 - 0.00478 * sin(radians(omega))
+    nutation_long = -0.0048 * sin(radians(2 * omega))  # Nutation correction
+    return (lambda_geo + nutation_long - 0.00569) % 360.0
 
 def sun_distance(jc: float) -> float:
     """Calculate the distance to the Sun in astronomical units (AU)."""
@@ -108,10 +124,9 @@ def refraction_at_zenith(zenith: float) -> float:
     """Calculate the atmospheric refraction correction for the given zenith angle (in degrees)."""
     if zenith < 0 or zenith > 90:
         return 0.0
-
     # Convert zenith to radians
-    zenith_rad = radians(zenith)
 
+    zenith_rad = radians(zenith)
     # Refraction formula (Bennett 1982, used in Astral)
     tan_zenith = tan(zenith_rad)
     if zenith > 85.0:
@@ -123,14 +138,12 @@ def refraction_at_zenith(zenith: float) -> float:
         ) / 3600.0
     else:
         refraction = (58.276 / tan_zenith) / 3600.0
-
     return refraction
 
 def adjust_to_horizon(elevation: float) -> float:
     """Calculate the extra degrees of depression due to the observer's elevation."""
     if elevation <= 0:
         return 0.0
-
     r = 6356900  # Radius of the Earth in meters
     a1 = r
     h1 = r + elevation
@@ -213,7 +226,6 @@ def sunrise_sunset(
     # Convert to local timezone
     sunrise_local = sunrise_utc.astimezone(timezone)
     sunset_local = sunset_utc.astimezone(timezone)
-
     return sunrise_local, sunset_local
 
 def noon(
