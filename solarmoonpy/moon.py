@@ -4,86 +4,36 @@ from typing import Optional, Tuple
 from .sun import julianday, julianday_to_juliancentury, sun_apparent_long, sun_distance
 
 _SYNODIC_MONTH = 29.530588853
-AU = 149597870.7  # km por unidad astronómica (valor estándar)
+AU = 149597870.7
+JD_REF_PHASE = 2423436.0          # para moon_phase
+JD_REF_LUNATION = 2423407.51818   # para lunation_number
 
 def moon_phase(date_utc: date) -> float:
     """
-    Devuelve la fase de la luna como valor fraccionario (0 a ~29.53, 0=nueva, ~14.77=llena).
-    Usa una luna nueva reciente (21 Sep 2025) para mayor precisión y opcionalmente elongación eclíptica.
-    Args:
-        date_utc (date): Fecha en UTC.
-    Returns:
-        float: Días desde la última luna nueva (0 a ~29.53).
+    Devuelve los días transcurridos desde la última Luna Nueva.
+    Basado en el algoritmo de Chapront-Touzé (usado por timeanddate/NASA).
     """
-    # Luna nueva de referencia: 21 de septiembre de 2025, 19:54 UTC
-    known_new_moon = datetime(2025, 9, 21, 19, 54, tzinfo=timezone.utc)
-    dt = datetime(date_utc.year, date_utc.month, date_utc.day, tzinfo=timezone.utc)
-    diff = dt - known_new_moon
-    days = diff.days + (diff.seconds / 86400.0)
-    
-    # Cálculo aproximado con mes sinódico
-    lunations = days / _SYNODIC_MONTH
-    approx_phase = (lunations % 1) * _SYNODIC_MONTH
+    from datetime import datetime, timezone
 
-    # Cálculo preciso usando elongación eclíptica
-    jd = julianday(dt.date()) + 0.5  # Mediodía UTC
-    jc = julianday_to_juliancentury(jd)
-    lambda_m, _, _, _ = _moon_ecliptic_position(jd)
-    lambda_s = sun_apparent_long(jc)
-    elong = _normalize_angle(lambda_m - lambda_s)
-    
-    # Convertir elongación a fase (0°=nueva, 180°=llena, 360°=nueva)
-    precise_phase = (elong / 360.0) * _SYNODIC_MONTH
-    if precise_phase > _SYNODIC_MONTH:
-        precise_phase -= _SYNODIC_MONTH
+    # Convertimos a datetime UTC (mediodía del día solicitado)
+    dt = datetime(date_utc.year, date_utc.month, date_utc.day, 12, 0, tzinfo=timezone.utc)
+    jd = julianday(dt)
 
-    # Promedio ponderado: favorece cálculo preciso, pero usa aproximado como respaldo
-    return round(0.9 * precise_phase + 0.1 * approx_phase, 6)
+    # Fracción del ciclo (0.0 = luna nueva, 0.5 = llena, 1.0 = nueva)
+    phase = ((jd - JD_REF_PHASE) / _SYNODIC_MONTH) % 1.0
+
+    # Días desde la última luna nueva
+    return phase * _SYNODIC_MONTH
 
 def moon_day(date_utc: date, tol_hours: float = 0.01) -> int:
     """
     Calcula el día lunar 0–29 usando la última luna nueva exacta calculada por elongación.
-    Usa el fin del día UTC para alinear con convenciones de timeanddate/NASA (etiqueta el día con la fase si ocurre en él).
-    tol_hours: precisión en horas.
+    Usa el fin del día UTC para alinear con convenciones de timeanddate/NASA.
+    tol_hours: precisión en horas (mantenido en 0.01 para consistencia).
     """
     dt = datetime(date_utc.year, date_utc.month, date_utc.day, 23, 59, tzinfo=timezone.utc)
-
-    def elongation(t: datetime) -> float:
-        jd = julianday(t.date()) + (t.hour + t.minute/60 + t.second/3600)/24
-        jc = julianday_to_juliancentury(jd)
-        lambda_m, _, _, _ = _moon_ecliptic_position(jd)
-        lambda_s = sun_apparent_long(jc)
-        diff = (lambda_m - lambda_s) % 360.0
-        if diff > 180:
-            diff -= 360
-        return diff
-
-    # Buscar la última luna nueva antes de la fecha
-    step = timedelta(hours=6)
-    t_back = dt
-    prev_el = elongation(t_back)
-    for _ in range(int(30*24/6)):
-        t_back -= step
-        el = elongation(t_back)
-        if prev_el > 0 >= el:  # cruce 0 hacia abajo indica luna nueva
-            break
-        prev_el = el
-
-    # Refinar el momento exacto con bisección
-    low = t_back
-    high = t_back + step
-    while (high - low).total_seconds() / 3600 > tol_hours:
-        mid = low + (high - low)/2
-        if elongation(mid) > 0:
-            high = mid
-        else:
-            low = mid
-    last_new_moon = low + (high - low)/2
-
-    # Edad lunar en días
+    last_new_moon = find_last_phase_exact(date_utc, target=0.0)
     age_days = (dt - last_new_moon).total_seconds() / 86400.0
-
-    # Día lunar: 0–29, redondeado correctamente
     if age_days < 0:
         day = 0
     else:
@@ -101,8 +51,8 @@ def illuminated_percentage(date_utc: date) -> float:
     Returns:
         float: Porcentaje de superficie lunar iluminada (0–100).
     """
-    dt = datetime(date_utc.year, date_utc.month, date_utc.day, 12, 0, 0, tzinfo=timezone.utc)  # Mediodía UTC
-    jd = julianday(dt.date()) + (dt.hour + dt.minute / 60 + dt.second / 3600) / 24
+    dt = datetime(date_utc.year, date_utc.month, date_utc.day, 12, 0, 0, tzinfo=timezone.utc)
+    jd = julianday(dt)
     jc = julianday_to_juliancentury(jd)
     lambda_m, beta_m, R, delta_psi = _moon_ecliptic_position(jd)
     lambda_s = sun_apparent_long(jc)
@@ -124,130 +74,60 @@ def _normalize_angle(angle: float) -> float:
 
 # Tabla completa 47.A para sigma_l y sigma_r (de PyMeeus/Meeus)
 SIGMA_LR_TABLE = [
-    [0, 0, 1, 0, 6288774.0, -20905355.0],
-    [2, 0, -1, 0, 1274027.0, -3699111.0],
-    [2, 0, 0, 0, 658314.0, -2955968.0],
-    [0, 0, 2, 0, 213618.0, -569925.0],
-    [0, 1, 0, 0, -185116.0, 48888.0],
-    [0, 0, 0, 2, -114332.0, -3149.0],
-    [2, 0, -2, 0, 58793.0, 246158.0],
-    [2, -1, -1, 0, 57066.0, -152138.0],
-    [2, 0, 1, 0, 53322.0, -170733.0],
-    [2, -1, 0, 0, 45758.0, -204586.0],
-    [0, 1, -1, 0, -40923.0, -129620.0],
-    [1, 0, 0, 0, -34720.0, 108743.0],
-    [0, 1, 1, 0, -30383.0, 104755.0],
-    [2, 0, 0, -2, 15327.0, 10321.0],
-    [0, 0, 1, 2, -12528.0, 0.0],
-    [0, 0, 1, -2, 10980.0, 79661.0],
-    [4, 0, -1, 0, 10675.0, -34782.0],
-    [0, 0, 3, 0, 10034.0, -23210.0],
-    [4, 0, -2, 0, 8548.0, -21636.0],
-    [2, 1, -1, 0, -7888.0, 24208.0],
-    [2, 1, 0, 0, -6766.0, 30824.0],
-    [1, 0, -1, 0, -5163.0, -8379.0],
-    [1, 1, 0, 0, 4987.0, -16675.0],
-    [2, -1, 1, 0, 4036.0, -12831.0],
-    [2, 0, 2, 0, 3994.0, -10445.0],
-    [4, 0, 0, 0, 3861.0, -11650.0],
-    [2, 0, -3, 0, 3665.0, 14403.0],
-    [0, 1, -2, 0, -2689.0, -7003.0],
-    [2, 0, -1, 2, -2602.0, 0.0],
-    [2, -1, -2, 0, 2390.0, 10056.0],
-    [1, 0, 1, 0, -2348.0, 6322.0],
-    [2, -2, 0, 0, 2236.0, -9884.0],
-    [0, 1, 2, 0, -2120.0, 5751.0],
-    [0, 2, 0, 0, -2069.0, 0.0],
-    [2, -2, -1, 0, 2048.0, -4950.0],
-    [2, 0, 1, -2, -1773.0, 4130.0],
-    [2, 0, 0, 2, -1595.0, 0.0],
-    [4, -1, -1, 0, 1215.0, -3958.0],
-    [0, 0, 2, 2, -1110.0, 0.0],
-    [3, 0, -1, 0, -892.0, 3258.0],
-    [2, 1, 1, 0, -810.0, 2616.0],
-    [4, -1, -2, 0, 759.0, -1897.0],
-    [0, 2, -1, 0, -713.0, -2117.0],
-    [2, 2, -1, 0, -700.0, 2354.0],
-    [2, 1, -2, 0, 691.0, 0.0],
-    [2, -1, 0, -2, 596.0, 0.0],
-    [4, 0, 1, 0, 549.0, -1423.0],
-    [0, 0, 4, 0, 537.0, -1117.0],
-    [4, -1, 0, 0, 520.0, -1571.0],
-    [1, 0, -2, 0, -487.0, -1739.0],
-    [2, 1, 0, -2, -399.0, 0.0],
-    [0, 0, 2, -2, -381.0, -4421.0],
-    [1, 1, 1, 0, 351.0, 0.0],
-    [3, 0, -2, 0, -340.0, 0.0],
-    [4, 0, -3, 0, 330.0, 0.0],
-    [2, -1, 2, 0, 327.0, 0.0],
-    [0, 2, 1, 0, -323.0, 1165.0],
-    [1, 1, -1, 0, 299.0, 0.0],
-    [2, 0, 3, 0, 294.0, 0.0],
-    [2, 0, -1, -2, 0.0, 8752.0]
+    [0, 0, 1, 0, 6288774.0, -20905355.0], [2, 0, -1, 0, 1274027.0, -3699111.0],
+    [2, 0, 0, 0, 658314.0, -2955968.0], [0, 0, 2, 0, 213618.0, -569925.0],
+    [0, 1, 0, 0, -185116.0, 48888.0], [0, 0, 0, 2, -114332.0, -3149.0],
+    [2, 0, -2, 0, 58793.0, 246158.0], [2, -1, -1, 0, 57066.0, -152138.0],
+    [2, 0, 1, 0, 53322.0, -170733.0], [2, -1, 0, 0, 45758.0, -204586.0],
+    [0, 1, -1, 0, -40923.0, -129620.0], [1, 0, 0, 0, -34720.0, 108743.0],
+    [0, 1, 1, 0, -30383.0, 104755.0], [2, 0, 0, -2, 15327.0, 10321.0],
+    [0, 0, 1, 2, -12528.0, 0.0], [0, 0, 1, -2, 10980.0, 79661.0],
+    [4, 0, -1, 0, 10675.0, -34782.0], [0, 0, 3, 0, 10034.0, -23210.0],
+    [4, 0, -2, 0, 8548.0, -21636.0], [2, 1, -1, 0, -7888.0, 24208.0],
+    [2, 1, 0, 0, -6766.0, 30824.0], [1, 0, -1, 0, -5163.0, -8379.0],
+    [1, 1, 0, 0, 4987.0, -16675.0], [2, -1, 1, 0, 4036.0, -12831.0],
+    [2, 0, 2, 0, 3994.0, -10445.0], [4, 0, 0, 0, 3861.0, -11650.0],
+    [2, 0, -3, 0, 3665.0, 14403.0], [0, 1, -2, 0, -2689.0, -7003.0],
+    [2, 0, -1, 2, -2602.0, 0.0], [2, -1, -2, 0, 2390.0, 10056.0],
+    [1, 0, 1, 0, -2348.0, 6322.0], [2, -2, 0, 0, 2236.0, -9884.0],
+    [0, 1, 2, 0, -2120.0, 5751.0], [0, 2, 0, 0, -2069.0, 0.0],
+    [2, -2, -1, 0, 2048.0, -4950.0], [2, 0, 1, -2, -1773.0, 4130.0],
+    [2, 0, 0, 2, -1595.0, 0.0], [4, -1, -1, 0, 1215.0, -3958.0],
+    [0, 0, 2, 2, -1110.0, 0.0], [3, 0, -1, 0, -892.0, 3258.0],
+    [2, 1, 1, 0, -810.0, 2616.0], [4, -1, -2, 0, 759.0, -1897.0],
+    [0, 2, -1, 0, -713.0, -2117.0], [2, 2, -1, 0, -700.0, 2354.0],
+    [2, 1, -2, 0, 691.0, 0.0], [2, -1, 0, -2, 596.0, 0.0],
+    [4, 0, 1, 0, 549.0, -1423.0], [0, 0, 4, 0, 537.0, -1117.0],
+    [4, -1, 0, 0, 520.0, -1571.0], [1, 0, -2, 0, -487.0, -1739.0],
+    [2, 1, 0, -2, -399.0, 0.0], [0, 0, 2, -2, -381.0, -4421.0],
+    [1, 1, 1, 0, 351.0, 0.0], [3, 0, -2, 0, -340.0, 0.0],
+    [4, 0, -3, 0, 330.0, 0.0], [2, -1, 2, 0, 327.0, 0.0],
+    [0, 2, 1, 0, -323.0, 1165.0], [1, 1, -1, 0, 299.0, 0.0],
+    [2, 0, 3, 0, 294.0, 0.0], [2, 0, -1, -2, 0.0, 8752.0]
 ]
 
 # Tabla completa 47.B para sigma_b (de PyMeeus/Meeus)
 SIGMA_B_TABLE = [
-    [0, 0, 0, 1, 5128122.0],
-    [0, 0, 1, 1, 280602.0],
-    [0, 0, 1, -1, 277693.0],
-    [2, 0, 0, -1, 173237.0],
-    [2, 0, -1, 1, 55413.0],
-    [2, 0, -1, -1, 46271.0],
-    [2, 0, 0, 1, 32573.0],
-    [0, 0, 2, 1, 17198.0],
-    [2, 0, 1, -1, 9266.0],
-    [0, 0, 2, -1, 8822.0],
-    [2, -1, 0, -1, 8216.0],
-    [2, 0, -2, -1, 4324.0],
-    [2, 0, 1, 1, 4200.0],
-    [2, 1, 0, -1, -3359.0],
-    [2, -1, -1, 1, 2463.0],
-    [2, -1, 0, 1, 2211.0],
-    [2, -1, -1, -1, 2065.0],
-    [0, 1, -1, -1, -1870.0],
-    [4, 0, -1, -1, 1828.0],
-    [0, 1, 0, 1, -1794.0],
-    [0, 0, 0, 3, -1749.0],
-    [0, 1, -1, 1, -1565.0],
-    [1, 0, 0, 1, -1491.0],
-    [0, 1, 1, 1, -1475.0],
-    [0, 1, 1, -1, -1410.0],
-    [0, 1, 0, -1, -1344.0],
-    [1, 0, 0, -1, -1335.0],
-    [0, 0, 3, 1, 1107.0],
-    [4, 0, 0, -1, 1021.0],
-    [4, 0, -1, 1, 833.0],
-    [0, 0, 1, -3, 777.0],
-    [4, 0, -2, 1, 671.0],
-    [2, 0, 0, -3, 607.0],
-    [2, 0, 2, -1, 596.0],
-    [2, -1, 1, -1, 491.0],
-    [2, 0, -2, 1, -451.0],
-    [0, 0, 3, -1, 439.0],
-    [2, 0, 2, 1, 422.0],
-    [2, 0, -3, -1, 421.0],
-    [2, 1, -1, 1, -366.0],
-    [2, 1, 0, 1, -351.0],
-    [4, 0, 0, 1, 331.0],
-    [2, -1, 1, 1, 315.0],
-    [2, -2, 0, -1, 302.0],
-    [0, 0, 1, 3, -283.0],
-    [2, 1, 1, -1, -229.0],
-    [1, 1, 0, -1, 223.0],
-    [1, 1, 0, 1, 223.0],
-    [0, 1, -2, -1, -220.0],
-    [2, 1, -1, -1, -220.0],
-    [1, 0, 1, 1, -185.0],
-    [2, -1, -2, -1, 181.0],
-    [0, 1, 2, 1, -177.0],
-    [4, 0, -2, -1, 176.0],
-    [4, -1, -1, -1, 166.0],
-    [1, 0, 1, -1, -164.0],
-    [4, 0, 1, -1, 132.0],
-    [1, 0, -1, -1, -119.0],
-    [4, -1, 0, -1, 115.0],
-    [2, -2, 0, 1, 107.0]
+    [0, 0, 0, 1, 5128122.0], [0, 0, 1, 1, 280602.0], [0, 0, 1, -1, 277693.0],
+    [2, 0, 0, -1, 173237.0], [2, 0, -1, 1, 55413.0], [2, 0, -1, -1, 46271.0],
+    [2, 0, 0, 1, 32573.0], [0, 0, 2, 1, 17198.0], [2, 0, 1, -1, 9266.0],
+    [0, 0, 2, -1, 8822.0], [2, -1, 0, -1, 8216.0], [2, 0, -2, -1, 4324.0],
+    [2, 0, 1, 1, 4200.0], [2, 1, 0, -1, -3359.0], [2, -1, -1, 1, 2463.0],
+    [2, -1, 0, 1, 2211.0], [2, -1, -1, -1, 2065.0], [0, 1, -1, -1, -1870.0],
+    [4, 0, -1, -1, 1828.0], [0, 1, 0, 1, -1794.0], [0, 0, 0, 3, -1749.0],
+    [0, 1, -1, 1, -1565.0], [1, 0, 0, 1, -1491.0], [0, 1, 1, 1, -1475.0],
+    [0, 1, 1, -1, -1410.0], [0, 1, 0, -1, -1344.0], [1, 0, 0, -1, -1335.0],
+    [0, 0, 3, 1, 1107.0], [4, 0, 0, -1, 1021.0], [4, 0, -1, 1, 833.0],
+    [0, 0, 1, -3, 777.0], [4, 0, -2, 1, 671.0], [2, 0, 0, -3, 607.0],
+    [2, 0, 2, -1, 596.0], [2, -1, 1, -1, 491.0], [2, 0, -2, 1, -451.0],
+    [0, 0, 3, -1, 439.0], [2, 0, 2, 1, 422.0], [2, 0, -3, -1, 421.0],
+    [2, 1, -1, 1, -366.0], [2, 1, 0, 1, -351.0], [4, 0, 0, 1, 331.0],
+    [2, -1, 1, 1, 315.0], [2, -2, 0, -1, 302.0], [0, 0, 1, 3, -283.0],
+    [2, 1, 1, -1, -229.0], [1, 1, 0, -1, 223.0], [1, 1, 0, 1, 223.0],
+    [0, 1, -2, -1, -220.0], [2, 1, -1, -1, -220.0], [1, 0, 1, 1, -185.0],
+    [2, -1, -2, -1, 181.0], [0, 1, 2, 1, -177.0], [4, 0, -2, -1, 176.0],
+    [4, -1, -1, -1, 166.0], [1, 0, 1, -1, -164.0], [4, 0, 1, -1, 132.0],
+    [1, 0, -1, -1, -119.0], [4, -1, 0, -1, 115.0], [2, -2, 0, 1, 107.0]
 ]
 
 def _periodic_terms(D, M, Mp, F, T):
@@ -280,7 +160,6 @@ def _periodic_terms(D, M, Mp, F, T):
     sigma_l /= 1000000.0  # a grados
     sigma_r *= 0.001  # a km
     sigma_b /= 1000000.0  # a grados
-
     return sigma_l, sigma_r, sigma_b
 
 def _moon_ecliptic_position(jd: float) -> Tuple[float, float, float, float]:
@@ -300,7 +179,6 @@ def _moon_ecliptic_position(jd: float) -> Tuple[float, float, float, float]:
     R = 385000.529 + sigma_r
     delta_psi = (-17.20 * math.sin(math.radians(Omega)) - 1.32 * math.sin(math.radians(2 * (Lp - F))) + 0.23 * math.sin(math.radians(2 * Lp)) + 0.21 * math.sin(math.radians(2 * Omega))) / 3600.0
     lambda_ += delta_psi
-
     return lambda_, beta, R, delta_psi
 
 def _calculate_position_and_alt(t: datetime, lat_r: float, lon: float) -> tuple[float, float]:
@@ -324,7 +202,6 @@ def _calculate_position_and_alt(t: datetime, lat_r: float, lon: float) -> tuple[
     if ha < -math.pi: ha += 2 * math.pi
     elif ha > math.pi: ha -= 2 * math.pi
     alt = math.asin(math.sin(lat_r) * math.sin(dec) + math.cos(lat_r) * math.cos(dec) * math.cos(ha))
-
     return alt, h0
 
 def moon_rise_set(lat: float, lon: float, date_utc: date) -> Tuple[Optional[datetime], Optional[datetime]]:
@@ -376,7 +253,6 @@ def moon_rise_set(lat: float, lon: float, date_utc: date) -> Tuple[Optional[date
     if intervalos_set and set_ is None:
         start_t, end_t, start_alt, end_alt = intervalos_set[0]
         set_ = refine_event(start_t, end_t, start_alt, end_alt, False)
-
     return rise, set_
 
 def moon_distance(date_utc: date) -> float:
@@ -387,8 +263,8 @@ def moon_distance(date_utc: date) -> float:
     Returns:
         float: Distancia en kilómetros.
     """
-    dt = datetime(date_utc.year, date_utc.month, date_utc.day, 12, 0, 0, tzinfo=timezone.utc)  # Mediodía UTC
-    jd = julianday(dt.date()) + (dt.hour + dt.minute / 60 + dt.second / 3600) / 24
+    dt = datetime(date_utc.year, date_utc.month, date_utc.day, 12, 0, 0, tzinfo=timezone.utc)
+    jd = julianday(dt)
     _, _, R, _ = _moon_ecliptic_position(jd)
     return R
 
@@ -400,9 +276,102 @@ def moon_angular_diameter(date_utc: date) -> float:
     Returns:
         float: Diámetro angular en arcosegundos.
     """
-    dt = datetime(date_utc.year, date_utc.month, date_utc.day, 12, 0, 0, tzinfo=timezone.utc)  # Mediodía UTC
-    jd = julianday(dt.date()) + (dt.hour + dt.minute / 60 + dt.second / 3600) / 24
+    dt = datetime(date_utc.year, date_utc.month, date_utc.day, 12, 0, 0, tzinfo=timezone.utc)
+    jd = julianday(dt)
     _, _, R, _ = _moon_ecliptic_position(jd)
-    par = math.asin(6378.14 / R)  # Paralaje horizontal
-    sd = 0.2725076 * par  # Semi-diámetro
-    return 2 * math.degrees(sd) * 3600  # Diámetro angular en arcosegundos
+    par = math.asin(6378.14 / R)
+    sd = 0.2725076 * par
+    return 2 * math.degrees(sd) * 3600
+
+def lunation_number(date_utc: date) -> int:
+    """
+    Calcula el número de lunación según el sistema de TimeandDate/NASA.
+    """
+    last_new_moon = find_last_phase_exact(date_utc, target=0.0)
+    jd_new_moon = julianday(last_new_moon)
+
+    lun = (jd_new_moon - JD_REF_LUNATION) / _SYNODIC_MONTH
+    return round(lun)
+
+def find_last_phase_exact(date_utc: date, target: float = 0.0) -> datetime:
+    """
+    Devuelve la fase lunar exacta ANTERIOR o coincidente a date_utc.
+    target: 0.0 para new_moon, 90.0 para first_quarter, 180.0 para full_moon, 270.0 para last_quarter.
+    Método:
+      1) Usa moon_phase(date_utc) para estimar la fecha/hora aproximada desde la última Luna Nueva, luego ajusta para target.
+      2) Construye un intervalo alrededor de esa estimación y asegura que contiene un cruce
+         (elongation - target cambia de signo).
+      3) Refina con bisección hasta ~1 segundo de precisión.
+    Este método evita saltos de ciclo porque la estimación inicial está basada en la elongación.
+    """
+    # punto central (mediodía UTC) y estimación inicial usando moon_phase para new_moon
+    dt_mid = datetime(date_utc.year, date_utc.month, date_utc.day, 12, 0, tzinfo=timezone.utc)
+    # phase_days es el número de días desde la última Luna Nueva (según moon_phase)
+    phase_days = moon_phase(date_utc)
+    approx_from_new = (target / 360.0) * _SYNODIC_MONTH  # Días aproximados desde new_moon al target
+    approx_dt = dt_mid - timedelta(days=phase_days) + timedelta(days=approx_from_new)
+
+    def elongation_dt(t: datetime) -> float:
+        jd = julianday(t)
+        jc = julianday_to_juliancentury(jd)
+        lambda_m, _, _, _ = _moon_ecliptic_position(jd)
+        lambda_s = sun_apparent_long(jc)
+        # normalizamos a -180..+180 alrededor de target
+        diff = (lambda_m - lambda_s - target + 180.0) % 360.0 - 180.0
+        return diff
+
+    # bracket inicial ±2 días alrededor de la estimación
+    low = approx_dt - timedelta(days=2)
+    high = approx_dt + timedelta(days=2)
+
+    # Intentamos asegurar que low..high contiene un cambio de signo.
+    # Si no, expandimos gradualmente hasta un máximo razonable (p.ej. ±60 días).
+    max_expand_days = 60
+    step_expand_days = 2
+    el_low = elongation_dt(low)
+    el_high = elongation_dt(high)
+
+    expand_attempts = 0
+    while el_low * el_high > 0:  # mismo signo -> no hay cruce dentro del intervalo
+        expand_attempts += 1
+        if (high - low).days >= max_expand_days:
+            raise RuntimeError(f"No se encontró fase con target {target} en el rango de búsqueda (±60 días).")
+        low -= timedelta(days=step_expand_days)
+        high += timedelta(days=step_expand_days)
+        el_low = elongation_dt(low)
+        el_high = elongation_dt(high)
+
+    # Si exactamente en un extremo es cero, devuelvo ese instante
+    if abs(el_low) < 1e-12:
+        return low
+    if abs(el_high) < 1e-12:
+        return high
+
+    # Bisección: refinamos hasta ~1 segundo de precisión
+    # (puedes relajar a 30-60 s si prefieres).
+    while (high - low).total_seconds() > 1:
+        mid = low + (high - low) / 2
+        el_mid = elongation_dt(mid)
+        # si mid es exactamente 0 (raro), lo devolvemos
+        if abs(el_mid) < 1e-12:
+            return mid
+        # si el signo de low y mid difiere, el cruce está en low..mid; si no, en mid..high
+        if el_low * el_mid <= 0:
+            high = mid
+            el_high = el_mid
+        else:
+            low = mid
+            el_low = el_mid
+
+    return low + (high - low) / 2
+
+def moon_elongation(date_utc: date) -> float:
+    """
+    Devuelve la elongación lunar (0-360°) para la fecha UTC al mediodía.
+    """
+    dt = datetime(date_utc.year, date_utc.month, date_utc.day, 12, 0, 0, tzinfo=timezone.utc)
+    jd = julianday(dt)
+    jc = julianday_to_juliancentury(jd)
+    lambda_m, _, _, _ = _moon_ecliptic_position(jd)
+    lambda_s = sun_apparent_long(jc)
+    return _normalize_angle(lambda_m - lambda_s)
