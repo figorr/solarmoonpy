@@ -125,7 +125,6 @@ def refraction_at_zenith(zenith: float) -> float:
     if zenith < 0 or zenith > 90:
         return 0.0
     # Convert zenith to radians
-
     zenith_rad = radians(zenith)
     # Refraction formula (Bennett 1982, used in Astral)
     tan_zenith = tan(zenith_rad)
@@ -229,7 +228,6 @@ def sunrise_sunset(
     return sunrise_local, sunset_local
 
 def noon(
-    latitude: float,
     longitude: float,
     date: datetime.date,
     timezone: datetime.timezone = datetime.timezone.utc,
