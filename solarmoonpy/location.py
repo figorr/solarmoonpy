@@ -253,7 +253,6 @@ class Location:
             date = datetime.now(self.tzinfo if local else timezone.utc).date()
 
         return noon(
-            latitude=self.latitude,
             longitude=self.longitude,
             date=date,
             timezone=self.tzinfo if local else timezone.utc
