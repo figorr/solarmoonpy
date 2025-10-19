@@ -298,7 +298,6 @@ class Location:
 
         # Calcular mediodía solar
         noon_time = noon(
-            latitude=self.latitude,
             longitude=self.longitude,
             date=date,
             timezone=tz,
