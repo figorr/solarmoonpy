@@ -375,3 +375,53 @@ def moon_elongation(date_utc: date) -> float:
     lambda_m, _, _, _ = _moon_ecliptic_position(jd)
     lambda_s = sun_apparent_long(jc)
     return _normalize_angle(lambda_m - lambda_s)
+
+def get_moon_phase_name(d: date) -> str:
+    """Determina el nombre de la fase lunar para la fecha dada."""
+    percentage = illuminated_percentage(d)
+    elongation = moon_elongation(d)
+
+    # Determinar nombre intermedio basado en elongación y porcentaje iluminado
+    is_waxing = elongation < 180.0  # <180° creciente, >=180° menguante
+    if percentage < 50.0:
+        phase_name = "waxing_crescent" if is_waxing else "waning_crescent"
+    else:
+        phase_name = "waxing_gibbous" if is_waxing else "waning_gibbous"
+
+    # Verificar fases primarias exactas y override si corresponde
+    last_new = find_last_phase_exact(d, 0.0)
+    if last_new and last_new.date() == d:
+        return "new_moon"
+    elif percentage < 1.0:  # Backup para luna nueva cercana
+        return "new_moon"
+
+    last_first = find_last_phase_exact(d, 90.0)
+    if last_first and last_first.date() == d:
+        return "first_quarter"
+
+    last_full = find_last_phase_exact(d, 180.0)
+    if last_full and last_full.date() == d:
+        return "full_moon"
+    elif percentage > 99.0:  # Backup para luna llena cercana
+        return "full_moon"
+
+    last_last = find_last_phase_exact(d, 270.0)
+    if last_last and last_last.date() == d:
+        return "last_quarter"
+
+    return phase_name
+
+def get_lunation_duration(date_utc: date) -> str:
+    """Calcula la duración exacta de la lunación actual (desde la última luna nueva hasta la siguiente)."""
+    last_new = find_last_phase_exact(date_utc, 0.0)
+    # Buscar la siguiente luna nueva: empezar ~25 días después (buffer seguro)
+    search_date = (last_new + timedelta(days=25)).date()
+    next_new = find_last_phase_exact(search_date + timedelta(days=10), 0.0)  # Buffer para asegurar el cruce
+    if next_new <= last_new:
+        next_new = find_last_phase_exact(search_date + timedelta(days=35), 0.0)  # Seguridad extra si falla
+    duration = next_new - last_new
+    days = duration.days
+    secs = duration.seconds
+    hours = secs // 3600
+    minutes = (secs % 3600) // 60
+    return f"{days} days {hours} hours {minutes} minutes"
