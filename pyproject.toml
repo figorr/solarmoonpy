@@ -7,8 +7,6 @@ name = "solarmoonpy"
 version = "1.0.4"
 description = "Precise solar and lunar calculations for astronomical applications"
 readme = "README.md"
-author =  "figorr"
-author_email = "jdcuartero@yahoo.es"
 authors = [{ name = "figorr", email = "jdcuartero@yahoo.es" }]
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
