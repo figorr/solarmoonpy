@@ -424,4 +424,4 @@ def get_lunation_duration(date_utc: date) -> str:
     secs = duration.seconds
     hours = secs // 3600
     minutes = (secs % 3600) // 60
-    return f"{days} days {hours} hours {minutes} minutes"
+    return f"{days}d {hours}h {minutes}m"
