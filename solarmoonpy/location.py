@@ -1,9 +1,9 @@
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
-from typing import Optional, Union
+from typing import Optional, Union, Literal
 
-from .sun import sunrise_sunset, noon  # Importar funciones de sun.py
+from .sun import sunrise_sunset, noon, dawn, dusk, midnight  # Importar funciones de sun.py
 
 @dataclass
 class LocationInfo:
@@ -308,3 +308,68 @@ class Location:
             "noon": noon_time,
             "sunset": sunset,
         }
+    
+    def dawn(
+        self,
+        date: Optional[date] = None,
+        local: bool = True,
+        twilight_type: Literal["civil", "nautical", "astronomical"] = "civil",
+        elevation: Optional[float] = None
+    ) -> Optional[datetime]:
+        """🌅 Calcula amanecer (inicio crepúsculo)."""
+        if local and self.timezone is None:
+            raise ValueError("Se solicitó hora local pero no se definió una zona horaria.")
+
+        date = date or datetime.now(self.tzinfo if local else timezone.utc).date()
+        elevation = elevation if elevation is not None else self.elevation
+        
+        return dawn(
+            latitude=self.latitude,
+            longitude=self.longitude,
+            date=date,
+            twilight_type=twilight_type,
+            elevation=elevation,
+            timezone=self.tzinfo if local else timezone.utc,
+            with_refraction=True
+        )
+
+    def dusk(
+        self,
+        date: Optional[date] = None,
+        local: bool = True,
+        twilight_type: Literal["civil", "nautical", "astronomical"] = "civil",
+        elevation: Optional[float] = None
+    ) -> Optional[datetime]:
+        """🌙 Calcula anochecer (fin crepúsculo)."""
+        if local and self.timezone is None:
+            raise ValueError("Se solicitó hora local pero no se definió una zona horaria.")
+
+        date = date or datetime.now(self.tzinfo if local else timezone.utc).date()
+        elevation = elevation if elevation is not None else self.elevation
+        
+        return dusk(
+            latitude=self.latitude,
+            longitude=self.longitude,
+            date=date,
+            twilight_type=twilight_type,
+            elevation=elevation,
+            timezone=self.tzinfo if local else timezone.utc,
+            with_refraction=True
+        )
+
+    def midnight(
+        self,
+        date: Optional[date] = None,
+        local: bool = True
+    ) -> datetime:
+        """🌑 Calcula medianoche solar."""
+        if local and self.timezone is None:
+            raise ValueError("Se solicitó hora local pero no se definió una zona horaria.")
+
+        date = date or datetime.now(self.tzinfo if local else timezone.utc).date()
+        
+        return midnight(
+            longitude=self.longitude,
+            date=date,
+            timezone=self.tzinfo if local else timezone.utc
+        )
