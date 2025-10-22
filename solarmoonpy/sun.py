@@ -1,5 +1,15 @@
 import datetime
 from math import acos, asin, atan2, cos, degrees, radians, sin, tan, sqrt
+from typing import Optional, Tuple, Literal
+
+# Constantes estándar para diferentes eventos solares
+SUN_APPARENT_RADIUS = 959.63 / 3600.0  # ≈ 0.2666° (radio aparente del Sol)
+
+# Zenith angles estándar (90° = horizonte)
+ZENITH_SUNRISE_SUNSET = 90.0 + SUN_APPARENT_RADIUS
+ZENITH_CIVIL_DAWN_DUSK = 96.0
+ZENITH_NAUTICAL_DAWN_DUSK = 102.0
+ZENITH_ASTRONOMICAL_DAWN_DUSK = 108.0
 
 def julianday(date_or_dt: datetime.date | datetime.datetime) -> float:
     """
@@ -240,3 +250,104 @@ def noon(
     noon_utc = datetime.datetime(date.year, date.month, date.day, tzinfo=datetime.timezone.utc) \
         + datetime.timedelta(minutes=time_utc)
     return noon_utc.astimezone(timezone)
+
+def dawn(
+    latitude: float, longitude: float, date: datetime.date,
+    twilight_type: Literal["civil", "nautical", "astronomical"] = "civil",
+    elevation: float = 0.0,
+    timezone: datetime.timezone = datetime.timezone.utc,
+    with_refraction: bool = True
+) -> Optional[datetime.datetime]:
+    """🌅 Calcula amanecer (inicio crepúsculo)."""
+    zeniths = {"civil": 96.0, "nautical": 102.0, "astronomical": 108.0}
+    zenith = zeniths[twilight_type]
+    
+    # Reutiliza la misma lógica que sunrise_sunset pero para un zenith específico
+    adjustment_for_elevation = adjust_to_horizon(elevation)
+    adjusted_zenith = zenith + adjustment_for_elevation
+    if with_refraction:
+        adjusted_zenith += refraction_at_zenith(adjusted_zenith)
+
+    latitude = max(min(latitude, 89.8), -89.8)
+    jd = julianday(date)
+    jc = julianday_to_juliancentury(jd)
+    declination = sun_declination(jc)
+    eqtime = eq_of_time(jc)
+
+    try:
+        ha_rising = hour_angle(latitude, declination, adjusted_zenith, "rising")
+    except ValueError:
+        return None
+
+    delta = -longitude - degrees(ha_rising)
+    time_utc_minutes = 720.0 + (delta * 4.0) - eqtime
+    if time_utc_minutes < -720.0:
+        time_utc_minutes += 1440
+
+    base_dt = datetime.datetime(date.year, date.month, date.day, tzinfo=datetime.timezone.utc)
+    result_utc = base_dt + datetime.timedelta(minutes=time_utc_minutes)
+    return result_utc.astimezone(timezone)
+
+def dusk(
+    latitude: float, longitude: float, date: datetime.date,
+    twilight_type: Literal["civil", "nautical", "astronomical"] = "civil",
+    elevation: float = 0.0,
+    timezone: datetime.timezone = datetime.timezone.utc,
+    with_refraction: bool = True
+) -> Optional[datetime.datetime]:
+    """🌙 Calcula anochecer (fin crepúsculo)."""
+    zeniths = {"civil": 96.0, "nautical": 102.0, "astronomical": 108.0}
+    zenith = zeniths[twilight_type]
+    
+    adjustment_for_elevation = adjust_to_horizon(elevation)
+    adjusted_zenith = zenith + adjustment_for_elevation
+    if with_refraction:
+        adjusted_zenith += refraction_at_zenith(adjusted_zenith)
+
+    latitude = max(min(latitude, 89.8), -89.8)
+    jd = julianday(date)
+    jc = julianday_to_juliancentury(jd)
+    declination = sun_declination(jc)
+    eqtime = eq_of_time(jc)
+
+    try:
+        ha_setting = hour_angle(latitude, declination, adjusted_zenith, "setting")
+    except ValueError:
+        return None
+
+    delta = -longitude - degrees(ha_setting)
+    time_utc_minutes = 720.0 + (delta * 4.0) - eqtime
+    if time_utc_minutes < -720.0:
+        time_utc_minutes += 1440
+
+    base_dt = datetime.datetime(date.year, date.month, date.day, tzinfo=datetime.timezone.utc)
+    result_utc = base_dt + datetime.timedelta(minutes=time_utc_minutes)
+    return result_utc.astimezone(timezone)
+
+def midnight(
+    longitude: float,
+    date: datetime.date,
+    timezone: datetime.timezone = datetime.timezone.utc
+) -> datetime.datetime:
+    """🌑 Medianoche solar (12h después del mediodía solar)."""
+    noon_time = noon(longitude, date, timezone)
+    return noon_time + datetime.timedelta(hours=12)
+
+# 🎁 FUNCIÓN BONUS: Todo junto (opcional)
+def all_sun_events(
+    latitude: float, longitude: float, date: datetime.date,
+    twilight_type: Literal["civil", "nautical", "astronomical"] = "civil",
+    elevation: float = 0.0,
+    timezone: datetime.timezone = datetime.timezone.utc,
+    with_refraction: bool = True
+) -> dict:
+    """🔥 Calcula TODOS los eventos solares del día."""
+    sr, ss = sunrise_sunset(latitude, longitude, date, elevation, timezone, with_refraction)
+    return {
+        "dawn": dawn(latitude, longitude, date, twilight_type, elevation, timezone, with_refraction),
+        "sunrise": sr,
+        "noon": noon(longitude, date, timezone),
+        "sunset": ss,
+        "dusk": dusk(latitude, longitude, date, twilight_type, elevation, timezone, with_refraction),
+        "midnight": midnight(longitude, date, timezone)
+    }
