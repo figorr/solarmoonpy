@@ -22,5 +22,7 @@ solarmoonpy/__pycache__/
 # TESTS
 tests/moon_test.py
 tests/moon_lunation_test.py
+tests/moon_coordinator_phase_test.py
 tests/sun_test.py
 tests/lunar_data.json
+tests/lunar_coordinator_phase_data.json
