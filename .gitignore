@@ -26,3 +26,5 @@ tests/moon_coordinator_phase_test.py
 tests/sun_test.py
 tests/lunar_data.json
 tests/lunar_coordinator_phase_data.json
+tests/moon_daily_phases_test.py
+lunar_daily_phases_test.json
