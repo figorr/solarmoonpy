@@ -392,8 +392,6 @@ def get_moon_phase_name(d: date) -> str:
     last_new = find_last_phase_exact(d, 0.0)
     if last_new and last_new.date() == d:
         return "new_moon"
-    elif percentage < 1.0:  # Backup para luna nueva cercana
-        return "new_moon"
 
     last_first = find_last_phase_exact(d, 90.0)
     if last_first and last_first.date() == d:
@@ -401,8 +399,6 @@ def get_moon_phase_name(d: date) -> str:
 
     last_full = find_last_phase_exact(d, 180.0)
     if last_full and last_full.date() == d:
-        return "full_moon"
-    elif percentage > 99.0:  # Backup para luna llena cercana
         return "full_moon"
 
     last_last = find_last_phase_exact(d, 270.0)
