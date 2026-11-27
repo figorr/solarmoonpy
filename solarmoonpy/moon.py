@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone, tzinfo
 import math
 from typing import Optional, Tuple
 from .sun import julianday, julianday_to_juliancentury, sun_apparent_long, sun_distance
@@ -254,6 +254,34 @@ def moon_rise_set(lat: float, lon: float, date_utc: date) -> Tuple[Optional[date
         start_t, end_t, start_alt, end_alt = intervalos_set[0]
         set_ = refine_event(start_t, end_t, start_alt, end_alt, False)
     return rise, set_
+
+
+def moon_rise_set_local(
+    lat: float,
+    lon: float,
+    local_date: date,
+    tz: tzinfo,
+) -> Tuple[Optional[datetime], Optional[datetime]]:
+    """Return moonrise/moonset for a local calendar date, as UTC datetimes.
+
+    ``moon_rise_set`` works with UTC days, while a local day spans two UTC
+    days. This helper searches the surrounding UTC days and keeps the events
+    whose local date matches ``local_date``.
+    """
+    rises: list[datetime] = []
+    sets: list[datetime] = []
+
+    for offset in (-1, 0, 1):
+        rise, set_ = moon_rise_set(lat, lon, local_date + timedelta(days=offset))
+        if rise is not None and rise.astimezone(tz).date() == local_date:
+            rises.append(rise)
+        if set_ is not None and set_.astimezone(tz).date() == local_date:
+            sets.append(set_)
+
+    return (
+        min(rises) if rises else None,
+        min(sets) if sets else None,
+    )
 
 def moon_distance(date_utc: date) -> float:
     """
