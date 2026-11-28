@@ -3,7 +3,7 @@ from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 from typing import Optional, Union, Literal, Dict
 
-from .sun import sunrise_sunset, noon, dawn, dusk, midnight, sun_position  # Importar funciones de sun.py
+from .sun import sunrise_sunset, sun_times_at_altitude, noon, dawn, dusk, midnight, sun_position  # Importar funciones de sun.py
 
 @dataclass
 class LocationInfo:
@@ -381,6 +381,10 @@ class Location:
                 "dusk_civil": datetime | None,
                 "dusk_nautical": datetime | None,
                 "dusk_astronomical": datetime | None,
+                "blue_hour_morning_end": datetime | None,
+                "golden_hour_morning_end": datetime | None,
+                "golden_hour_evening_start": datetime | None,
+                "blue_hour_evening_start": datetime | None,
                 "midnight": datetime,
                 "daylight_duration": float | None
             }
@@ -478,6 +482,24 @@ class Location:
             with_refraction=True,
         )
 
+        # Hora azul (-6° a -4°) y hora dorada (-4° a +6°)
+        blue_rising, blue_setting = sun_times_at_altitude(
+            latitude=self.latitude,
+            longitude=self.longitude,
+            date=date,
+            altitude=-4.0,
+            elevation=elevation,
+            timezone=tz,
+        )
+        golden_rising, golden_setting = sun_times_at_altitude(
+            latitude=self.latitude,
+            longitude=self.longitude,
+            date=date,
+            altitude=6.0,
+            elevation=elevation,
+            timezone=tz,
+        )
+
         # Posición actual del Sol
         pos = self.sun_position(dt=now, local=local, elevation=elevation)
 
@@ -491,6 +513,10 @@ class Location:
             "dusk_civil": dusk_civil,
             "dusk_nautical": dusk_nautical,
             "dusk_astronomical": dusk_astronomical,
+            "blue_hour_morning_end": blue_rising,
+            "golden_hour_morning_end": golden_rising,
+            "golden_hour_evening_start": golden_setting,
+            "blue_hour_evening_start": blue_setting,
             "midnight": midnight_time,
             "daylight_duration": daylight_duration,
             "sun_elevation": pos["elevation"],

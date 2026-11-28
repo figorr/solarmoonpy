@@ -237,6 +237,69 @@ def sunrise_sunset(
     sunset_local = sunset_utc.astimezone(timezone)
     return sunrise_local, sunset_local
 
+def sun_times_at_altitude(
+    latitude: float,
+    longitude: float,
+    date: datetime.date,
+    altitude: float,
+    elevation: float = 0.0,
+    timezone: datetime.timezone = datetime.timezone.utc,
+    with_refraction: bool = False,
+) -> tuple[Optional[datetime.datetime], Optional[datetime.datetime]]:
+    """Calculate when the sun's centre reaches a given altitude.
+
+    The altitude is expressed in degrees, positive above the horizon and
+    negative below it. It is useful for light bands that are not tied to the
+    twilight names, such as the blue hour (-4°) or the golden hour (+6°).
+
+    Args:
+        latitude: Observer latitude in degrees.
+        longitude: Observer longitude in degrees (east positive).
+        date: Local calendar date used as the base of the calculation.
+        altitude: Geometric solar altitude of the event, in degrees.
+        elevation: Observer elevation above sea level, in metres.
+        timezone: Timezone used for the returned datetimes.
+        with_refraction: Apply atmospheric refraction to the altitude.
+
+    Returns:
+        A ``(rising, setting)`` tuple. Each value is ``None`` when the sun
+        does not reach that altitude on the given date.
+    """
+    zenith = 90.0 - altitude
+    adjusted_zenith = zenith + adjust_to_horizon(elevation)
+    if with_refraction:
+        adjusted_zenith += refraction_at_zenith(adjusted_zenith)
+
+    latitude = max(min(latitude, 89.8), -89.8)
+
+    jd = julianday(date)
+    jc = julianday_to_juliancentury(jd)
+    declination = sun_declination(jc)
+    eqtime = eq_of_time(jc)
+
+    try:
+        ha_rising = hour_angle(latitude, declination, adjusted_zenith, "rising")
+        ha_setting = hour_angle(latitude, declination, adjusted_zenith, "setting")
+    except ValueError:
+        return None, None
+
+    delta_rising = -longitude - degrees(ha_rising)
+    delta_setting = -longitude - degrees(ha_setting)
+
+    time_utc_rising = 720.0 + (delta_rising * 4.0) - eqtime
+    time_utc_setting = 720.0 + (delta_setting * 4.0) - eqtime
+
+    if time_utc_rising < -720.0:
+        time_utc_rising += 1440
+    if time_utc_setting < -720.0:
+        time_utc_setting += 1440
+
+    base_utc = datetime.datetime(date.year, date.month, date.day, tzinfo=datetime.timezone.utc)
+    rising_utc = base_utc + datetime.timedelta(minutes=time_utc_rising)
+    setting_utc = base_utc + datetime.timedelta(minutes=time_utc_setting)
+
+    return rising_utc.astimezone(timezone), setting_utc.astimezone(timezone)
+
 def noon(
     longitude: float,
     date: datetime.date,
