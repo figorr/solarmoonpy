@@ -283,6 +283,15 @@ def moon_rise_set_local(
         min(sets) if sets else None,
     )
 
+def next_moon_phase(date_utc: date, target: float = 0.0) -> datetime:
+    """Return the next exact phase after ``date_utc`` as a UTC datetime.
+
+    ``target`` uses the same convention as :func:`find_last_phase_exact`:
+    0.0 new moon, 90.0 first quarter, 180.0 full moon, 270.0 last quarter.
+    """
+    return find_last_phase_exact(date_utc, target) + timedelta(days=_SYNODIC_MONTH)
+
+
 def moon_distance(date_utc: date) -> float:
     """
     Calcula la distancia Tierra-Luna en kilómetros para una fecha UTC.

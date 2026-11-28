@@ -9,7 +9,7 @@ https://github.com/figorr/solarmoonpy
 
 # solarmoonpy/__init__.py
 from .version import __version__
-from .moon import moon_phase, moon_day, moon_rise_set, moon_rise_set_local, illuminated_percentage, moon_distance, moon_angular_diameter
+from .moon import moon_phase, moon_day, moon_rise_set, moon_rise_set_local, next_moon_phase, illuminated_percentage, moon_distance, moon_angular_diameter
 from .location import Location, LocationInfo
 
 __all__ = [
@@ -17,6 +17,7 @@ __all__ = [
     "moon_day", 
     "moon_rise_set", 
     "moon_rise_set_local",
+    "next_moon_phase",
     "illuminated_percentage", 
     "moon_distance", 
     "moon_angular_diameter", 

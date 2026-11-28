@@ -3,7 +3,7 @@
 from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
-from solarmoonpy.moon import moon_rise_set, moon_rise_set_local
+from solarmoonpy.moon import moon_rise_set, moon_rise_set_local, next_moon_phase
 
 LAT = 41.3851
 LON = 2.1734
@@ -30,3 +30,12 @@ def test_local_events_always_match_the_requested_date():
             assert rise.astimezone(TZ).date() == local_date
         if set_ is not None:
             assert set_.astimezone(TZ).date() == local_date
+
+
+def test_next_moon_phase_dates():
+    """The next phase helper returns the expected local dates."""
+    next_new = next_moon_phase(date(2026, 11, 28), 0.0)
+    next_full = next_moon_phase(date(2026, 11, 28), 180.0)
+
+    assert next_new.astimezone(TZ).date() == date(2026, 12, 8)
+    assert next_full.astimezone(TZ).date() == date(2026, 12, 24)
