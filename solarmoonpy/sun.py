@@ -476,6 +476,44 @@ def sun_position(
         "rising": rising
     }
 
+def subsolar_point(
+    dt: datetime.datetime,
+    timezone: datetime.timezone = datetime.timezone.utc,
+) -> dict:
+    """Return the geographic point where the sun is directly overhead.
+
+    The subsolar latitude is the solar declination. The subsolar longitude is
+    derived from the UTC time and the equation of time, and is normalised to
+    the [-180, 180) range (east positive).
+
+    Args:
+        dt: Instant of the calculation. Naive datetimes are assumed to be in
+            ``timezone``.
+        timezone: Timezone used for naive input datetimes.
+
+    Returns:
+        A ``{"latitude": float, "longitude": float}`` dictionary in degrees.
+    """
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone)
+    dt_utc = dt.astimezone(datetime.timezone.utc)
+
+    jd = julianday(dt_utc)
+    jc = julianday_to_juliancentury(jd)
+    declination = sun_declination(jc)
+    eqtime = eq_of_time(jc)
+
+    utc_minutes = (
+        dt_utc.hour * 60
+        + dt_utc.minute
+        + dt_utc.second / 60.0
+        + dt_utc.microsecond / 60_000_000.0
+    )
+    longitude = (720.0 - utc_minutes - eqtime) / 4.0
+    longitude = ((longitude + 180.0) % 360.0) - 180.0
+
+    return {"latitude": round(declination, 2), "longitude": round(longitude, 2)}
+
 # 🎁 FUNCIÓN BONUS: Todo junto (opcional)
 def all_sun_events(
     latitude: float, longitude: float, date: datetime.date,
