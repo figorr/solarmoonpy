@@ -4,26 +4,20 @@ from typing import Optional, Tuple
 from .sun import julianday, julianday_to_juliancentury, sun_apparent_long, sun_distance
 
 _SYNODIC_MONTH = 29.530588853
+_MEAN_ELONGATION_RATE = 360.0 / _SYNODIC_MONTH  # grados de elongación por día
 AU = 149597870.7
 JD_REF_PHASE = 2423436.0          # para moon_phase
 JD_REF_LUNATION = 2423407.51818   # para lunation_number
 
 def moon_phase(date_utc: date) -> float:
     """
-    Devuelve los días transcurridos desde la última Luna Nueva.
-    Basado en el algoritmo de Chapront-Touzé (usado por timeanddate/NASA).
+    Devuelve los días transcurridos desde la última Luna Nueva (0–29.53).
+    Se calcula con la Luna Nueva exacta anterior o igual al mediodía UTC,
+    por lo que el valor es continuo también al final del ciclo.
     """
-    from datetime import datetime, timezone
-
-    # Convertimos a datetime UTC (mediodía del día solicitado)
     dt = datetime(date_utc.year, date_utc.month, date_utc.day, 12, 0, tzinfo=timezone.utc)
-    jd = julianday(dt)
-
-    # Fracción del ciclo (0.0 = luna nueva, 0.5 = llena, 1.0 = nueva)
-    phase = ((jd - JD_REF_PHASE) / _SYNODIC_MONTH) % 1.0
-
-    # Días desde la última luna nueva
-    return phase * _SYNODIC_MONTH
+    last_new = _phase_crossing(dt, 0.0, forward=False)
+    return (dt - last_new).total_seconds() / 86400.0
 
 def moon_day(date_utc: date, tol_hours: float = 0.01) -> int:
     """
@@ -283,13 +277,88 @@ def moon_rise_set_local(
         min(sets) if sets else None,
     )
 
-def next_moon_phase(date_utc: date, target: float = 0.0) -> datetime:
-    """Return the next exact phase after ``date_utc`` as a UTC datetime.
+def _elongation_at(moment: datetime) -> float:
+    """Elongación aparente geocéntrica de la Luna respecto al Sol (0–360°)."""
+    jd = julianday(moment)
+    jc = julianday_to_juliancentury(jd)
+    lambda_m, _, _, _ = _moon_ecliptic_position(jd)
+    lambda_s = sun_apparent_long(jc)
+    return (lambda_m - lambda_s) % 360.0
+
+
+def _phase_crossing(anchor: datetime, target: float, forward: bool = True) -> datetime:
+    """Instante exacto de la fase ``target`` más cercano a ``anchor``.
+
+    Con ``forward=True`` devuelve la primera fase igual o posterior a ``anchor``;
+    con ``forward=False``, la última igual o anterior. El cálculo parte de la
+    elongación real en ``anchor`` y refina por bisección hasta ~1 segundo.
+    """
+    diff = (_elongation_at(anchor) - target) % 360.0
+    if diff < 1e-9:
+        return anchor
+
+    if forward:
+        offset_days = ((360.0 - diff) % 360.0) / _MEAN_ELONGATION_RATE
+        guess = anchor + timedelta(days=offset_days)
+    else:
+        guess = anchor - timedelta(days=diff / _MEAN_ELONGATION_RATE)
+
+    def signed_diff(moment: datetime) -> float:
+        return (_elongation_at(moment) - target + 180.0) % 360.0 - 180.0
+
+    # La estimación usa la velocidad media; ±2 días cubren de sobra la
+    # variación real (la elongación avanza entre ~11.8 y ~13.5°/día).
+    low = high = None
+    low_value = high_value = 0.0
+    for half_window_days in (2.0, 3.0, 4.0, 6.0):
+        low = guess - timedelta(days=half_window_days)
+        high = guess + timedelta(days=half_window_days)
+        low_value = signed_diff(low)
+        high_value = signed_diff(high)
+        if low_value < 0.0 < high_value:
+            break
+    else:  # pragma: no cover - no debería ocurrir
+        raise RuntimeError(f"No se encontró la fase {target} alrededor de {anchor.isoformat()}")
+
+    while (high - low).total_seconds() > 1:
+        mid = low + (high - low) / 2
+        mid_value = signed_diff(mid)
+        if mid_value == 0.0:
+            return mid
+        if low_value * mid_value <= 0:
+            high = mid
+            high_value = mid_value
+        else:
+            low = mid
+            low_value = mid_value
+
+    return low + (high - low) / 2
+
+
+def next_moon_phase(reference: date | datetime, target: float = 0.0) -> datetime:
+    """Return the first exact phase strictly after ``reference`` as a UTC datetime.
 
     ``target`` uses the same convention as :func:`find_last_phase_exact`:
     0.0 new moon, 90.0 first quarter, 180.0 full moon, 270.0 last quarter.
+
+    A ``date`` is interpreted as 00:00 UTC on that day. An aware ``datetime``
+    is converted to UTC first, so callers can ask for the next phase from the
+    current instant without doing timezone arithmetic themselves.
+
+    A one second margin keeps the search away from the sub-second precision
+    window, so the event at ``reference`` itself is never returned.
     """
-    return find_last_phase_exact(date_utc, target) + timedelta(days=_SYNODIC_MONTH)
+    if isinstance(reference, datetime):
+        ref = (
+            reference.astimezone(timezone.utc)
+            if reference.tzinfo is not None
+            else reference.replace(tzinfo=timezone.utc)
+        )
+    else:
+        ref = datetime(
+            reference.year, reference.month, reference.day, tzinfo=timezone.utc
+        )
+    return _phase_crossing(ref + timedelta(seconds=1), target, forward=True)
 
 
 def moon_distance(date_utc: date) -> float:
@@ -332,75 +401,15 @@ def lunation_number(date_utc: date) -> int:
 
 def find_last_phase_exact(date_utc: date, target: float = 0.0) -> datetime:
     """
-    Devuelve la fase lunar exacta ANTERIOR o coincidente a date_utc.
+    Devuelve la fase lunar exacta ANTERIOR o coincidente con ``date_utc``.
     target: 0.0 para new_moon, 90.0 para first_quarter, 180.0 para full_moon, 270.0 para last_quarter.
-    Método:
-      1) Usa moon_phase(date_utc) para estimar la fecha/hora aproximada desde la última Luna Nueva, luego ajusta para target.
-      2) Construye un intervalo alrededor de esa estimación y asegura que contiene un cruce
-         (elongation - target cambia de signo).
-      3) Refina con bisección hasta ~1 segundo de precisión.
-    Este método evita saltos de ciclo porque la estimación inicial está basada en la elongación.
+
+    El ancla es el final del día UTC (23:59:59), de modo que si la fase ocurre
+    en cualquier momento de ese día se devuelve esa misma fase. La búsqueda se
+    hace siempre hacia atrás, así que nunca devuelve una fase futura.
     """
-    # punto central (mediodía UTC) y estimación inicial usando moon_phase para new_moon
-    dt_mid = datetime(date_utc.year, date_utc.month, date_utc.day, 12, 0, tzinfo=timezone.utc)
-    # phase_days es el número de días desde la última Luna Nueva (según moon_phase)
-    phase_days = moon_phase(date_utc)
-    approx_from_new = (target / 360.0) * _SYNODIC_MONTH  # Días aproximados desde new_moon al target
-    approx_dt = dt_mid - timedelta(days=phase_days) + timedelta(days=approx_from_new)
-
-    def elongation_dt(t: datetime) -> float:
-        jd = julianday(t)
-        jc = julianday_to_juliancentury(jd)
-        lambda_m, _, _, _ = _moon_ecliptic_position(jd)
-        lambda_s = sun_apparent_long(jc)
-        # normalizamos a -180..+180 alrededor de target
-        diff = (lambda_m - lambda_s - target + 180.0) % 360.0 - 180.0
-        return diff
-
-    # bracket inicial ±2 días alrededor de la estimación
-    low = approx_dt - timedelta(days=2)
-    high = approx_dt + timedelta(days=2)
-
-    # Intentamos asegurar que low..high contiene un cambio de signo.
-    # Si no, expandimos gradualmente hasta un máximo razonable (p.ej. ±60 días).
-    max_expand_days = 60
-    step_expand_days = 2
-    el_low = elongation_dt(low)
-    el_high = elongation_dt(high)
-
-    expand_attempts = 0
-    while el_low * el_high > 0:  # mismo signo -> no hay cruce dentro del intervalo
-        expand_attempts += 1
-        if (high - low).days >= max_expand_days:
-            raise RuntimeError(f"No se encontró fase con target {target} en el rango de búsqueda (±60 días).")
-        low -= timedelta(days=step_expand_days)
-        high += timedelta(days=step_expand_days)
-        el_low = elongation_dt(low)
-        el_high = elongation_dt(high)
-
-    # Si exactamente en un extremo es cero, devuelvo ese instante
-    if abs(el_low) < 1e-12:
-        return low
-    if abs(el_high) < 1e-12:
-        return high
-
-    # Bisección: refinamos hasta ~1 segundo de precisión
-    # (puedes relajar a 30-60 s si prefieres).
-    while (high - low).total_seconds() > 1:
-        mid = low + (high - low) / 2
-        el_mid = elongation_dt(mid)
-        # si mid es exactamente 0 (raro), lo devolvemos
-        if abs(el_mid) < 1e-12:
-            return mid
-        # si el signo de low y mid difiere, el cruce está en low..mid; si no, en mid..high
-        if el_low * el_mid <= 0:
-            high = mid
-            el_high = el_mid
-        else:
-            low = mid
-            el_low = el_mid
-
-    return low + (high - low) / 2
+    anchor = datetime(date_utc.year, date_utc.month, date_utc.day, 23, 59, 59, tzinfo=timezone.utc)
+    return _phase_crossing(anchor, target, forward=False)
 
 def moon_elongation(date_utc: date) -> float:
     """
@@ -447,11 +456,7 @@ def get_moon_phase_name(d: date) -> str:
 def get_lunation_duration(date_utc: date) -> str:
     """Calcula la duración exacta de la lunación actual (desde la última luna nueva hasta la siguiente)."""
     last_new = find_last_phase_exact(date_utc, 0.0)
-    # Buscar la siguiente luna nueva: empezar ~25 días después (buffer seguro)
-    search_date = (last_new + timedelta(days=25)).date()
-    next_new = find_last_phase_exact(search_date + timedelta(days=10), 0.0)  # Buffer para asegurar el cruce
-    if next_new <= last_new:
-        next_new = find_last_phase_exact(search_date + timedelta(days=35), 0.0)  # Seguridad extra si falla
+    next_new = next_moon_phase(last_new, 0.0)
     duration = next_new - last_new
     days = duration.days
     secs = duration.seconds

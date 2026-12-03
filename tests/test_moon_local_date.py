@@ -37,5 +37,6 @@ def test_next_moon_phase_dates():
     next_new = next_moon_phase(date(2026, 11, 28), 0.0)
     next_full = next_moon_phase(date(2026, 11, 28), 180.0)
 
-    assert next_new.astimezone(TZ).date() == date(2026, 12, 8)
+    # New moon is 2026-12-09 00:53 UTC (01:53 in Madrid), not 2026-12-08.
+    assert next_new.astimezone(TZ).date() == date(2026, 12, 9)
     assert next_full.astimezone(TZ).date() == date(2026, 12, 24)
