@@ -1,0 +1,60 @@
+language: en-US
+
+reviews:
+  profile: chill
+  high_level_summary: true
+  poem: false
+  in_progress_fortune: false
+  sequence_diagrams: false
+  review_status: true
+
+  path_filters:
+    - "!**/__pycache__/**"
+    - "!**/*.pyc"
+    - "!**/.pytest_cache/**"
+    - "!**/.ruff_cache/**"
+    - "!dist/**"
+    - "!build/**"
+    - "!**/*.egg-info/**"
+    - "!**/*.lock"
+
+  path_instructions:
+    - path: "**/*.py"
+      instructions: |
+        Standalone Python library for solar and lunar calculations:
+        - Do not import Home Assistant or Meteocat integration modules.
+        - Preserve public API compatibility; flag breaking changes to exported functions/classes and require a version bump and changelog entry.
+        - Use timezone-aware UTC datetimes internally and document local-time conversions.
+        - Add type hints and docstrings to public functions; keep calculations deterministic and free of I/O.
+        - Do not introduce network or file access in calculation code.
+        - Any change to an astronomical formula must update the tests or reference data and state the expected accuracy in minutes or degrees.
+        - Avoid mutable default arguments, hidden global state and silent exception swallowing.
+    - path: "tests/**"
+      instructions: |
+        - Prefer deterministic tests with fixed dates/times; no real network access.
+        - Cover polar latitudes, DST, leap years, invalid dates and numerical tolerances.
+        - Compare phase and rise/set results against reference values, not against the same implementation.
+    - path: "pyproject.toml"
+      instructions: |
+        - Keep the version, Python requirement and dependencies in sync with the package and release notes.
+        - Flag unnecessary, unpinned or duplicated runtime dependencies.
+    - path: "README.md"
+      instructions: |
+        - Keep public API examples and documented behaviour in sync with the code.
+
+  tools:
+    ruff:
+      enabled: true
+    yamllint:
+      enabled: true
+    gitleaks:
+      enabled: true
+    markdownlint:
+      enabled: false
+    pylint:
+      enabled: false
+    flake8:
+      enabled: false
+
+chat:
+  auto_reply: true
